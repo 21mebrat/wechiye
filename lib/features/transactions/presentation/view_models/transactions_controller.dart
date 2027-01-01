@@ -1,12 +1,13 @@
 import 'package:flutter/foundation.dart';
 
+import '../../../../core/ethiopian_calendar/ethiopian_date.dart';
 import '../../../sharing/data/settings_repository.dart';
 import '../../data/money_transaction.dart';
 import '../../data/transaction_repository.dart';
-import '../../logic/month.dart';
 import '../../logic/summary.dart';
+import '../../logic/transaction_filters.dart';
 
-/// App state for transactions, the selected month and the sharing mode.
+/// App state: transactions, the selected Ethiopian date and the sharing mode.
 ///
 /// The whole app shares one instance. Widgets rebuild with
 /// `ListenableBuilder(listenable: controller, ...)`.
@@ -14,34 +15,95 @@ class TransactionsController extends ChangeNotifier {
   TransactionsController({
     required this._transactions,
     required this._settings,
-  });
+    DateTime Function()? clock,
+  }) : _clock = clock ?? DateTime.now {
+    _selectedDate = EthiopianDate.fromGregorian(_clock());
+  }
 
   final TransactionRepository _transactions;
   final SettingsRepository _settings;
+  final DateTime Function() _clock;
 
   List<MoneyTransaction> _all = const [];
-  DateTime _month = startOfMonth(DateTime.now());
+  late EthiopianDate _selectedDate;
   AppMode _mode = AppMode.single;
   bool _loading = true;
   Object? _loadError;
 
+  /// Current Gregorian date and time from the controller clock.
+  DateTime get now => _clock();
+
+  /// Today in the Ethiopian calendar.
+  EthiopianDate get today => EthiopianDate.fromGregorian(_clock());
+
+  /// The day shown on the home screen.
+  EthiopianDate get selectedDate => _selectedDate;
+
+  bool get isToday => _selectedDate == today;
+
+  EthiopianMonth get selectedMonth =>
+      EthiopianMonth(_selectedDate.year, _selectedDate.month);
+
   /// Every transaction, newest first.
   List<MoneyTransaction> get all => _all;
-
-  /// The month shown on the home screen (always the first day of the month).
-  DateTime get month => _month;
 
   AppMode get mode => _mode;
   bool get isShared => _mode == AppMode.shared;
   bool get loading => _loading;
   Object? get loadError => _loadError;
 
-  /// Transactions in the selected month, newest first.
-  List<MoneyTransaction> get visibleTransactions =>
-      transactionsInMonth(_all, _month);
+  /// Transactions on the selected Ethiopian day, newest first.
+  List<MoneyTransaction> get dayTransactions {
+    final g = _selectedDate.toGregorian();
+    return transactionsInRange(
+      _all,
+      DateTime(g.year, g.month, g.day),
+      DateTime(g.year, g.month, g.day + 1),
+    );
+  }
 
-  /// Income / expense / balance for the selected month.
-  MoneySummary get summary => MoneySummary.from(visibleTransactions);
+  /// Transactions in the selected Ethiopian week (within its month).
+  List<MoneyTransaction> get weekTransactions {
+    final startDay = EthiopianDate.weekStartDay(_selectedDate.weekOfMonth);
+    final endDay = EthiopianDate.weekEndDay(
+      _selectedDate.year,
+      _selectedDate.month,
+      _selectedDate.weekOfMonth,
+    );
+    final start = EthiopianDate(
+      _selectedDate.year,
+      _selectedDate.month,
+      startDay,
+    ).toGregorian();
+    final end = EthiopianDate(
+      _selectedDate.year,
+      _selectedDate.month,
+      endDay,
+    ).toGregorian();
+    return transactionsInRange(
+      _all,
+      start,
+      DateTime(end.year, end.month, end.day + 1),
+    );
+  }
+
+  /// Transactions in the selected Ethiopian month.
+  List<MoneyTransaction> get monthTransactions {
+    final month = selectedMonth;
+    return transactionsInRange(_all, month.start, month.endExclusive);
+  }
+
+  /// Spending total for the selected day.
+  int get dayExpenseCents => sumExpenseCents(dayTransactions);
+
+  /// Spending total for the selected week.
+  int get weekExpenseCents => sumExpenseCents(weekTransactions);
+
+  /// Spending total for the selected month.
+  int get monthExpenseCents => sumExpenseCents(monthTransactions);
+
+  /// Income / expense / balance for the selected Ethiopian month.
+  MoneySummary get summary => MoneySummary.from(monthTransactions);
 
   /// Loads transactions and settings from storage. Call once at startup.
   Future<void> load() async {
@@ -61,13 +123,11 @@ class TransactionsController extends ChangeNotifier {
     }
   }
 
-  /// Saves a new transaction and shows the month it belongs to.
+  /// Saves a new transaction and moves the view to its Ethiopian day.
   Future<void> addTransaction(MoneyTransaction draft) async {
     final saved = await _transactions.insert(draft);
     _all = _sorted([..._all, saved]);
-    if (!isSameMonth(saved.date, _month)) {
-      _month = startOfMonth(saved.date);
-    }
+    _selectedDate = EthiopianDate.fromGregorian(saved.occurredAt);
     notifyListeners();
   }
 
@@ -78,6 +138,7 @@ class TransactionsController extends ChangeNotifier {
       for (final t in _all)
         if (t.id == updated.id) updated else t,
     ]);
+    _selectedDate = EthiopianDate.fromGregorian(updated.occurredAt);
     notifyListeners();
   }
 
@@ -88,18 +149,29 @@ class TransactionsController extends ChangeNotifier {
     notifyListeners();
   }
 
-  void previousMonth() => setMonth(addMonths(_month, -1));
-
-  void nextMonth() => setMonth(addMonths(_month, 1));
-
-  void setMonth(DateTime month) {
-    final next = startOfMonth(month);
-    if (isSameMonth(next, _month)) return;
-    _month = next;
+  /// Shows the given Ethiopian day.
+  void selectDate(EthiopianDate date) {
+    if (date == _selectedDate) return;
+    _selectedDate = date;
     notifyListeners();
   }
 
-  void goToCurrentMonth() => setMonth(DateTime.now());
+  void previousDay() => selectDate(_selectedDate.addDays(-1));
+
+  void nextDay() => selectDate(_selectedDate.addDays(1));
+
+  void previousMonth() => _moveToMonth(selectedMonth.previous);
+
+  void nextMonth() => _moveToMonth(selectedMonth.next);
+
+  void _moveToMonth(EthiopianMonth month) {
+    final day = _selectedDate.day > month.daysInMonth
+        ? month.daysInMonth
+        : _selectedDate.day;
+    selectDate(EthiopianDate(month.year, month.month, day));
+  }
+
+  void goToToday() => selectDate(today);
 
   /// Switches between single and shared mode and saves the choice.
   Future<void> setMode(AppMode mode) async {
@@ -112,8 +184,8 @@ class TransactionsController extends ChangeNotifier {
   List<MoneyTransaction> _sorted(List<MoneyTransaction> items) {
     final copy = [...items];
     copy.sort((a, b) {
-      final byDate = b.date.compareTo(a.date);
-      if (byDate != 0) return byDate;
+      final byTime = b.occurredAt.compareTo(a.occurredAt);
+      if (byTime != 0) return byTime;
       return (b.id ?? 0).compareTo(a.id ?? 0);
     });
     return copy;

@@ -2,7 +2,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../../core/money/money.dart';
 import '../../data/money_transaction.dart';
-import '../../logic/month.dart';
 
 class TransactionTile extends StatelessWidget {
   const TransactionTile({
@@ -27,11 +26,19 @@ class TransactionTile extends StatelessWidget {
               : Colors.green.shade700)
         : colors.error;
 
-    final date = formatDate(transaction.date);
-    final payer = transaction.paidBy == Payer.me
-        ? 'Paid by you'
-        : 'Paid by friend';
-    final subtitle = showPayer ? '$date · $payer' : date;
+    final time = TimeOfDay.fromDateTime(transaction.occurredAt).format(context);
+    final details = <String>[time];
+    if (transaction.isExpense && transaction.hasItemDetails) {
+      details.add(
+        '${formatQuantityMilli(transaction.quantityMilli!)} × '
+        '${formatCents(transaction.unitPriceCents!)}',
+      );
+    }
+    if (showPayer) {
+      details.add(
+        transaction.paidBy == Payer.me ? 'Paid by you' : 'Paid by friend',
+      );
+    }
 
     return ListTile(
       onTap: onTap,
@@ -45,7 +52,7 @@ class TransactionTile extends StatelessWidget {
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
       ),
-      subtitle: Text(subtitle),
+      subtitle: Text(details.join(' · '), maxLines: 2),
       trailing: Text(
         '${isIncome ? '+' : '-'}${formatCents(transaction.amountCents)}',
         style: theme.textTheme.titleSmall?.copyWith(

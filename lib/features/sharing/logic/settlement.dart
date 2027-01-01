@@ -1,11 +1,12 @@
+import '../../../core/ethiopian_calendar/ethiopian_date.dart';
 import '../../transactions/data/money_transaction.dart';
-import '../../transactions/logic/month.dart';
+import '../../transactions/logic/transaction_filters.dart';
 
 /// Cash settlement between two people who share costs.
 ///
-/// Rule: each person covers a full month in turn. Over the months being
-/// settled, whoever paid more for expenses receives the difference in cash
-/// from the other person.
+/// Rule: each person covers a full Ethiopian month in turn. Over the months
+/// being settled, whoever paid more for expenses receives the difference in
+/// cash from the other person.
 ///
 /// Only expenses count. Income is personal and never part of the settlement.
 class Settlement {
@@ -36,9 +37,9 @@ class Settlement {
   }
 }
 
-/// One month of the settlement breakdown.
+/// One Ethiopian month of the settlement breakdown.
 class MonthSettlement {
-  final DateTime month;
+  final EthiopianMonth month;
   final int mePaidCents;
   final int friendPaidCents;
 
@@ -51,19 +52,34 @@ class MonthSettlement {
   int get totalCents => mePaidCents + friendPaidCents;
 }
 
-/// Expenses per month from [fromMonth] to [toMonth], both included.
+/// Total settlement from [fromMonth] to [toMonth], both included.
+Settlement settlementForRange(
+  List<MoneyTransaction> all,
+  EthiopianMonth fromMonth,
+  EthiopianMonth toMonth,
+) {
+  if (toMonth.isBefore(fromMonth)) {
+    return const Settlement(mePaidCents: 0, friendPaidCents: 0);
+  }
+  return Settlement.from(
+    transactionsInRange(all, fromMonth.start, toMonth.endExclusive),
+  );
+}
+
+/// Expenses per Ethiopian month from [fromMonth] to [toMonth], both included.
 List<MonthSettlement> monthlyBreakdown(
   List<MoneyTransaction> all,
-  DateTime fromMonth,
-  DateTime toMonth,
+  EthiopianMonth fromMonth,
+  EthiopianMonth toMonth,
 ) {
-  final start = startOfMonth(fromMonth);
-  final last = startOfMonth(toMonth);
-  if (last.isBefore(start)) return const [];
+  if (toMonth.isBefore(fromMonth)) return const [];
 
   final result = <MonthSettlement>[];
-  for (var month = start; !month.isAfter(last); month = addMonths(month, 1)) {
-    final settlement = Settlement.from(transactionsInMonth(all, month));
+  var month = fromMonth;
+  while (true) {
+    final settlement = Settlement.from(
+      transactionsInRange(all, month.start, month.endExclusive),
+    );
     result.add(
       MonthSettlement(
         month: month,
@@ -71,20 +87,8 @@ List<MonthSettlement> monthlyBreakdown(
         friendPaidCents: settlement.friendPaidCents,
       ),
     );
+    if (month == toMonth) break;
+    month = month.next;
   }
   return result;
-}
-
-/// Total settlement over [fromMonth]..[toMonth], both included.
-Settlement settlementForRange(
-  List<MoneyTransaction> all,
-  DateTime fromMonth,
-  DateTime toMonth,
-) {
-  final start = startOfMonth(fromMonth);
-  final end = addMonths(startOfMonth(toMonth), 1);
-  if (!end.isAfter(start)) {
-    return const Settlement(mePaidCents: 0, friendPaidCents: 0);
-  }
-  return Settlement.from(transactionsInRange(all, start, end));
 }

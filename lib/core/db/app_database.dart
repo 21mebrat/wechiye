@@ -2,7 +2,7 @@ import 'package:path/path.dart' as p;
 import 'package:sqflite/sqflite.dart';
 
 const _databaseName = 'wechiye.db';
-const _databaseVersion = 1;
+const _databaseVersion = 2;
 
 /// Opens the app database in the default Android app databases folder.
 Future<Database> openAppDatabase() async {
@@ -28,7 +28,9 @@ CREATE TABLE transactions (
   description TEXT NOT NULL,
   amount_cents INTEGER NOT NULL CHECK (amount_cents > 0),
   date TEXT NOT NULL,
-  paid_by TEXT NOT NULL DEFAULT 'me' CHECK (paid_by IN ('me', 'friend'))
+  paid_by TEXT NOT NULL DEFAULT 'me' CHECK (paid_by IN ('me', 'friend')),
+  quantity_milli INTEGER,
+  unit_price_cents INTEGER
 )''');
         await db.execute(
           'CREATE INDEX idx_transactions_date ON transactions(date)',
@@ -38,6 +40,18 @@ CREATE TABLE settings (
   key TEXT PRIMARY KEY,
   value TEXT NOT NULL
 )''');
+      },
+      onUpgrade: (db, oldVersion, newVersion) async {
+        if (oldVersion < 2) {
+          // Version 2 adds item quantities and price of one for expenses.
+          // Existing v1 expenses keep null values (shown as legacy items).
+          await db.execute(
+            'ALTER TABLE transactions ADD COLUMN quantity_milli INTEGER',
+          );
+          await db.execute(
+            'ALTER TABLE transactions ADD COLUMN unit_price_cents INTEGER',
+          );
+        }
       },
     ),
   );

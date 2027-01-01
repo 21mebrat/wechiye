@@ -1,7 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../core/ethiopian_calendar/ethiopian_date.dart';
+import '../../../../core/ethiopian_calendar/ethiopian_date_picker.dart';
 import '../../../../core/money/money.dart';
-import '../../../transactions/logic/month.dart';
 import '../../../transactions/presentation/view_models/transactions_controller.dart';
 import '../../data/settings_repository.dart';
 import '../../logic/settlement.dart';
@@ -16,33 +17,30 @@ class SharingScreen extends StatefulWidget {
 }
 
 class _SharingScreenState extends State<SharingScreen> {
-  late DateTime _fromMonth;
-  late DateTime _toMonth;
+  late EthiopianMonth _fromMonth;
+  late EthiopianMonth _toMonth;
 
   @override
   void initState() {
     super.initState();
-    _toMonth = startOfMonth(widget.controller.month);
-    _fromMonth = addMonths(_toMonth, -1);
+    _toMonth = widget.controller.selectedMonth;
+    _fromMonth = _toMonth.previous;
   }
 
   Future<void> _pickMonth({required bool isFrom}) async {
     final current = isFrom ? _fromMonth : _toMonth;
-    final picked = await showDatePicker(
-      context: context,
-      initialDate: current,
-      firstDate: DateTime(2000),
-      lastDate: DateTime(2100),
-      helpText: isFrom ? 'Pick the first month' : 'Pick the last month',
+    final picked = await showEthiopianMonthPicker(
+      context,
+      initialMonth: current,
+      title: isFrom ? 'Pick the first month' : 'Pick the last month',
     );
     if (picked == null || !mounted) return;
     setState(() {
-      final month = startOfMonth(picked);
       if (isFrom) {
-        _fromMonth = month;
+        _fromMonth = picked;
         if (_toMonth.isBefore(_fromMonth)) _toMonth = _fromMonth;
       } else {
-        _toMonth = month;
+        _toMonth = picked;
         if (_fromMonth.isAfter(_toMonth)) _fromMonth = _toMonth;
       }
     });
@@ -76,7 +74,7 @@ class _SharingScreenState extends State<SharingScreen> {
                 child: SwitchListTile(
                   title: const Text('Share costs with a friend'),
                   subtitle: const Text(
-                    'Take turns paying for full months, then settle the difference in cash.',
+                    'Take turns paying for full Ethiopian months, then settle the difference in cash.',
                   ),
                   value: shared,
                   onChanged: _setShared,
@@ -169,7 +167,7 @@ class _SingleModeInfo extends StatelessWidget {
             const SizedBox(height: 8),
             const _HowItWorksStep(
               number: '1',
-              text: 'Each person covers a full month in turn and records the expenses with "Paid by".',
+              text: 'Each person covers a full Ethiopian month in turn and records the expenses with "Paid by".',
             ),
             const _HowItWorksStep(
               number: '2',
@@ -222,7 +220,7 @@ class _MonthPickerField extends StatelessWidget {
   });
 
   final String label;
-  final DateTime month;
+  final EthiopianMonth month;
   final VoidCallback onTap;
 
   @override
@@ -236,7 +234,7 @@ class _MonthPickerField extends StatelessWidget {
           border: const OutlineInputBorder(),
           suffixIcon: const Icon(Icons.calendar_month_outlined),
         ),
-        child: Text(formatMonth(month)),
+        child: Text(formatEthiopianMonth(month)),
       ),
     );
   }
@@ -357,7 +355,7 @@ class _MonthBreakdownTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return ListTile(
-      title: Text(formatMonth(item.month)),
+      title: Text(formatEthiopianMonth(item.month)),
       subtitle: Text(
         'You ${formatCents(item.mePaidCents, symbol: '')} · '
         'Friend ${formatCents(item.friendPaidCents, symbol: '')}',

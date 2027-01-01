@@ -13,7 +13,7 @@ class InMemoryTransactionRepository implements TransactionRepository {
     if (failOnList) throw StateError('list failed');
     final copy = [...items];
     copy.sort((a, b) {
-      final byDate = b.date.compareTo(a.date);
+      final byDate = b.occurredAt.compareTo(a.occurredAt);
       if (byDate != 0) return byDate;
       return (b.id ?? 0).compareTo(a.id ?? 0);
     });

@@ -1,8 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../core/ethiopian_calendar/ethiopian_date.dart';
+import '../../../../core/ethiopian_calendar/ethiopian_date_picker.dart';
 import '../../../sharing/presentation/screens/sharing_screen.dart';
 import '../../data/money_transaction.dart';
-import '../../logic/month.dart';
 import '../view_models/transactions_controller.dart';
 import '../widgets/summary_card.dart';
 import '../widgets/transaction_tile.dart';
@@ -33,6 +34,16 @@ class HomeScreen extends StatelessWidget {
     await Navigator.of(context).push<void>(
       MaterialPageRoute(builder: (_) => SharingScreen(controller: controller)),
     );
+  }
+
+  Future<void> _pickDate(BuildContext context) async {
+    final picked = await showEthiopianDatePicker(
+      context,
+      initialDate: controller.selectedDate,
+      title: 'Pick a date',
+    );
+    if (picked == null || !context.mounted) return;
+    controller.selectDate(picked);
   }
 
   @override
@@ -70,23 +81,28 @@ class HomeScreen extends StatelessWidget {
       return _LoadError(onRetry: controller.load);
     }
 
-    final month = controller.month;
-    final items = controller.visibleTransactions;
-    final isCurrentMonth = isSameMonth(month, DateTime.now());
+    final selectedDate = controller.selectedDate;
+    final items = controller.dayTransactions;
 
     return Column(
       children: [
-        _MonthSelector(
-          month: month,
-          showThisMonth: !isCurrentMonth,
-          onPrevious: controller.previousMonth,
-          onNext: controller.nextMonth,
-          onThisMonth: controller.goToCurrentMonth,
+        _DateHeader(
+          date: selectedDate,
+          isToday: controller.isToday,
+          onPickDate: () => _pickDate(context),
+          onPreviousDay: controller.previousDay,
+          onNextDay: controller.nextDay,
+          onToday: controller.goToToday,
         ),
-        SummaryCard(summary: controller.summary),
+        SummaryCard(
+          summary: controller.summary,
+          dayExpenseCents: controller.dayExpenseCents,
+          weekExpenseCents: controller.weekExpenseCents,
+          monthExpenseCents: controller.monthExpenseCents,
+        ),
         Expanded(
           child: items.isEmpty
-              ? _EmptyList(month: month, isShared: controller.isShared)
+              ? _EmptyDay(date: selectedDate, isShared: controller.isShared)
               : ListView.separated(
                   padding: const EdgeInsets.only(bottom: 96),
                   itemCount: items.length,
@@ -107,70 +123,94 @@ class HomeScreen extends StatelessWidget {
   }
 }
 
-class _MonthSelector extends StatelessWidget {
-  const _MonthSelector({
-    required this.month,
-    required this.showThisMonth,
-    required this.onPrevious,
-    required this.onNext,
-    required this.onThisMonth,
+class _DateHeader extends StatelessWidget {
+  const _DateHeader({
+    required this.date,
+    required this.isToday,
+    required this.onPickDate,
+    required this.onPreviousDay,
+    required this.onNextDay,
+    required this.onToday,
   });
 
-  final DateTime month;
-  final bool showThisMonth;
-  final VoidCallback onPrevious;
-  final VoidCallback onNext;
-  final VoidCallback onThisMonth;
+  final EthiopianDate date;
+  final bool isToday;
+  final VoidCallback onPickDate;
+  final VoidCallback onPreviousDay;
+  final VoidCallback onNextDay;
+  final VoidCallback onToday;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return Column(
-      children: [
-        Row(
-          children: [
-            IconButton(
-              tooltip: 'Previous month',
-              onPressed: onPrevious,
-              icon: const Icon(Icons.chevron_left),
-            ),
-            Expanded(
-              child: Text(
-                formatMonth(month),
-                textAlign: TextAlign.center,
-                style: theme.textTheme.titleMedium?.copyWith(
-                  fontWeight: FontWeight.w600,
+    final month = EthiopianMonth(date.year, date.month);
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
+      child: Column(
+        children: [
+          Row(
+            children: [
+              IconButton(
+                tooltip: 'Previous day',
+                onPressed: onPreviousDay,
+                icon: const Icon(Icons.chevron_left),
+              ),
+              Expanded(
+                child: InkWell(
+                  key: const ValueKey('home-date-selector'),
+                  onTap: onPickDate,
+                  borderRadius: BorderRadius.circular(8),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 4),
+                    child: Column(
+                      children: [
+                        Text(
+                          formatEthiopianDateWithWeekday(date),
+                          textAlign: TextAlign.center,
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          '${formatEthiopianMonth(month)} · '
+                          'Week ${date.weekOfMonth}',
+                          textAlign: TextAlign.center,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
               ),
-            ),
-            IconButton(
-              tooltip: 'Next month',
-              onPressed: onNext,
-              icon: const Icon(Icons.chevron_right),
-            ),
-          ],
-        ),
-        if (showThisMonth)
-          TextButton(
-            onPressed: onThisMonth,
-            child: const Text('Back to this month'),
+              IconButton(
+                tooltip: 'Next day',
+                onPressed: onNextDay,
+                icon: const Icon(Icons.chevron_right),
+              ),
+            ],
           ),
-      ],
+          if (!isToday)
+            TextButton(onPressed: onToday, child: const Text('Back to today')),
+        ],
+      ),
     );
   }
 }
 
-class _EmptyList extends StatelessWidget {
-  const _EmptyList({required this.month, required this.isShared});
+class _EmptyDay extends StatelessWidget {
+  const _EmptyDay({required this.date, required this.isShared});
 
-  final DateTime month;
+  final EthiopianDate date;
   final bool isShared;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Center(
-      child: Padding(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.all(32),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -182,7 +222,7 @@ class _EmptyList extends StatelessWidget {
             ),
             const SizedBox(height: 12),
             Text(
-              'No transactions in ${formatMonth(month)}',
+              'No items on ${formatEthiopianDate(date)}',
               textAlign: TextAlign.center,
               style: theme.textTheme.titleMedium,
             ),
@@ -190,7 +230,7 @@ class _EmptyList extends StatelessWidget {
             Text(
               isShared
                   ? 'Tap Add to record an expense and who paid for it.'
-                  : 'Tap Add to record income or an expense.',
+                  : 'Tap Add to record income or an expense for this day.',
               textAlign: TextAlign.center,
               style: theme.textTheme.bodyMedium?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,

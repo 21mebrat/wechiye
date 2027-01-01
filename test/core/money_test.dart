@@ -73,4 +73,75 @@ void main() {
       expect(centsToInput(300000), '3000.00');
     });
   });
+
+  group('parseQuantityToMilli', () {
+    test('parses whole and decimal quantities', () {
+      expect(parseQuantityToMilli('1'), 1000);
+      expect(parseQuantityToMilli('1.5'), 1500);
+      expect(parseQuantityToMilli('0.25'), 250);
+      expect(parseQuantityToMilli('1.005'), 1005);
+      expect(parseQuantityToMilli(' 2.50 '), 2500);
+      expect(parseQuantityToMilli('0'), 0);
+    });
+
+    test('rejects invalid quantities', () {
+      expect(parseQuantityToMilli(''), isNull);
+      expect(parseQuantityToMilli('abc'), isNull);
+      expect(parseQuantityToMilli('-1'), isNull);
+      expect(parseQuantityToMilli('1.2345'), isNull);
+      expect(parseQuantityToMilli('1.'), isNull);
+      expect(parseQuantityToMilli('1,5'), isNull);
+      expect(parseQuantityToMilli('1000000000'), isNull); // too large
+    });
+  });
+
+  group('formatQuantityMilli', () {
+    test('drops trailing zeros', () {
+      expect(formatQuantityMilli(1000), '1');
+      expect(formatQuantityMilli(1500), '1.5');
+      expect(formatQuantityMilli(250), '0.25');
+      expect(formatQuantityMilli(1005), '1.005');
+      expect(formatQuantityMilli(0), '0');
+    });
+  });
+
+  group('parseUnitPriceToCents', () {
+    test('parses prices like money', () {
+      expect(parseUnitPriceToCents('20'), 2000);
+      expect(parseUnitPriceToCents('20.50'), 2050);
+      expect(parseUnitPriceToCents('0'), 0);
+    });
+
+    test('rejects invalid or too large prices', () {
+      expect(parseUnitPriceToCents('abc'), isNull);
+      expect(parseUnitPriceToCents('12.345'), isNull);
+      expect(parseUnitPriceToCents('10000000'), isNull);
+    });
+  });
+
+  group('expenseTotalCents', () {
+    test('multiplies quantity by price of one', () {
+      // 1.5 kg x 200.00 birr = 300.00 birr
+      expect(expenseTotalCents(1500, 20000), 30000);
+      // 3 x 12.50 birr = 37.50 birr
+      expect(expenseTotalCents(3000, 1250), 3750);
+      // 0.25 x 40.00 birr = 10.00 birr
+      expect(expenseTotalCents(250, 4000), 1000);
+    });
+
+    test('rounds half-up to the nearest cent', () {
+      // 0.333 kg x 3.00 birr = 0.999 birr -> 1.00 birr
+      expect(expenseTotalCents(333, 300), 100);
+      // 1.5 x 0.01 birr = 0.015 birr -> 0.02 birr
+      expect(expenseTotalCents(1500, 1), 2);
+      // 1.5 x 0.03 birr = 0.045 birr -> 0.05 birr
+      expect(expenseTotalCents(1500, 3), 5);
+    });
+
+    test('returns zero for non-positive inputs', () {
+      expect(expenseTotalCents(0, 20000), 0);
+      expect(expenseTotalCents(1500, 0), 0);
+      expect(expenseTotalCents(-1000, 20000), 0);
+    });
+  });
 }

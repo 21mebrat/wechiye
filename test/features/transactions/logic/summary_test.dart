@@ -7,7 +7,7 @@ MoneyTransaction _tx(TransactionType type, int amountCents) {
     type: type,
     description: 'test',
     amountCents: amountCents,
-    date: DateTime(2027, 1, 1),
+    occurredAt: DateTime(2027, 1, 1),
   );
 }
 

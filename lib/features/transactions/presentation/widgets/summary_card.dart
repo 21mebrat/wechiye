@@ -4,9 +4,18 @@ import '../../../../core/money/money.dart';
 import '../../logic/summary.dart';
 
 class SummaryCard extends StatelessWidget {
-  const SummaryCard({super.key, required this.summary});
+  const SummaryCard({
+    super.key,
+    required this.summary,
+    required this.dayExpenseCents,
+    required this.weekExpenseCents,
+    required this.monthExpenseCents,
+  });
 
   final MoneySummary summary;
+  final int dayExpenseCents;
+  final int weekExpenseCents;
+  final int monthExpenseCents;
 
   @override
   Widget build(BuildContext context) {
@@ -24,7 +33,7 @@ class SummaryCard extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'Balance',
+              'Month balance',
               style: theme.textTheme.labelLarge?.copyWith(
                 color: colors.onSurfaceVariant,
               ),
@@ -36,7 +45,7 @@ class SummaryCard extends StatelessWidget {
                 fontWeight: FontWeight.w700,
               ),
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 12),
             Row(
               children: [
                 Expanded(
@@ -53,6 +62,32 @@ class SummaryCard extends StatelessWidget {
                     amount: formatCents(summary.expenseCents),
                     color: colors.error,
                     icon: Icons.north_east,
+                  ),
+                ),
+              ],
+            ),
+            const Divider(height: 24),
+            Row(
+              children: [
+                Expanded(
+                  child: _PeriodTotal(
+                    label: 'Day total',
+                    amount: formatCents(dayExpenseCents),
+                    valueKey: const ValueKey('day-total'),
+                  ),
+                ),
+                Expanded(
+                  child: _PeriodTotal(
+                    label: 'Week total',
+                    amount: formatCents(weekExpenseCents),
+                    valueKey: const ValueKey('week-total'),
+                  ),
+                ),
+                Expanded(
+                  child: _PeriodTotal(
+                    label: 'Month total',
+                    amount: formatCents(monthExpenseCents),
+                    valueKey: const ValueKey('month-total'),
                   ),
                 ),
               ],
@@ -101,6 +136,46 @@ class _SummaryAmount extends StatelessWidget {
           style: theme.textTheme.titleSmall?.copyWith(
             color: color,
             fontWeight: FontWeight.w600,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _PeriodTotal extends StatelessWidget {
+  const _PeriodTotal({
+    required this.label,
+    required this.amount,
+    required this.valueKey,
+  });
+
+  final String label;
+  final String amount;
+  final Key valueKey;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: theme.textTheme.labelSmall?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+        ),
+        const SizedBox(height: 2),
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: Text(
+            amount,
+            key: valueKey,
+            style: theme.textTheme.labelLarge?.copyWith(
+              fontWeight: FontWeight.w600,
+            ),
           ),
         ),
       ],

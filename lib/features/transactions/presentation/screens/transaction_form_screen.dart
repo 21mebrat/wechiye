@@ -1,9 +1,10 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../../../core/ethiopian_calendar/ethiopian_date.dart';
+import '../../../../core/ethiopian_calendar/ethiopian_date_picker.dart';
 import '../../../../core/money/money.dart';
 import '../../data/money_transaction.dart';
-import '../../logic/month.dart';
 import '../view_models/transactions_controller.dart';
 
 class TransactionFormScreen extends StatefulWidget {
@@ -22,49 +23,107 @@ class TransactionFormScreen extends StatefulWidget {
 
 class _TransactionFormScreenState extends State<TransactionFormScreen> {
   final _formKey = GlobalKey<FormState>();
-  late final TextEditingController _amountController;
+  late final TextEditingController _itemNameController;
+  late final TextEditingController _quantityController;
+  late final TextEditingController _unitPriceController;
   late final TextEditingController _descriptionController;
+  late final TextEditingController _amountController;
 
   late TransactionType _type;
-  late DateTime _date;
+  late EthiopianDate _date;
+  late TimeOfDay _time;
   late Payer _paidBy;
   bool _saving = false;
   String? _saveError;
 
   bool get _isEditing => widget.existing != null;
+  bool get _isExpense => _type == TransactionType.expense;
 
   @override
   void initState() {
     super.initState();
     final existing = widget.existing;
     _type = existing?.type ?? TransactionType.expense;
-    _date = dateOnly(existing?.date ?? DateTime.now());
+    if (existing != null) {
+      _date = EthiopianDate.fromGregorian(existing.occurredAt);
+      _time = TimeOfDay.fromDateTime(existing.occurredAt);
+    } else {
+      _date = widget.controller.selectedDate;
+      _time = TimeOfDay.fromDateTime(widget.controller.now);
+    }
     _paidBy = existing?.paidBy ?? Payer.me;
-    _amountController = TextEditingController(
-      text: existing == null ? '' : centsToInput(existing.amountCents),
+
+    _itemNameController = TextEditingController(
+      text: existing != null && existing.isExpense ? existing.description : '',
     );
+    if (existing != null && existing.isExpense) {
+      if (existing.hasItemDetails) {
+        _quantityController = TextEditingController(
+          text: formatQuantityMilli(existing.quantityMilli!),
+        );
+        _unitPriceController = TextEditingController(
+          text: centsToInput(existing.unitPriceCents!),
+        );
+      } else {
+        // Legacy expense from version 1: treat it as 1 item at the total price.
+        _quantityController = TextEditingController(text: '1');
+        _unitPriceController = TextEditingController(
+          text: centsToInput(existing.amountCents),
+        );
+      }
+    } else {
+      _quantityController = TextEditingController();
+      _unitPriceController = TextEditingController();
+    }
+
     _descriptionController = TextEditingController(
-      text: existing?.description ?? '',
+      text: existing != null && existing.isIncome ? existing.description : '',
+    );
+    _amountController = TextEditingController(
+      text: existing != null && existing.isIncome
+          ? centsToInput(existing.amountCents)
+          : '',
     );
   }
 
   @override
   void dispose() {
-    _amountController.dispose();
+    _itemNameController.dispose();
+    _quantityController.dispose();
+    _unitPriceController.dispose();
     _descriptionController.dispose();
+    _amountController.dispose();
     super.dispose();
   }
 
+  int? get _previewTotalCents {
+    final quantityMilli = parseQuantityToMilli(_quantityController.text);
+    final unitPriceCents = parseUnitPriceToCents(_unitPriceController.text);
+    if (quantityMilli == null ||
+        unitPriceCents == null ||
+        quantityMilli <= 0 ||
+        unitPriceCents <= 0) {
+      return null;
+    }
+    final total = expenseTotalCents(quantityMilli, unitPriceCents);
+    return total <= 0 ? null : total;
+  }
+
   Future<void> _pickDate() async {
-    final picked = await showDatePicker(
-      context: context,
+    final picked = await showEthiopianDatePicker(
+      context,
       initialDate: _date,
-      firstDate: DateTime(2000),
-      lastDate: DateTime(2100),
-      helpText: 'Pick a date',
+      title: 'Pick a date',
     );
     if (picked != null && mounted) {
-      setState(() => _date = dateOnly(picked));
+      setState(() => _date = picked);
+    }
+  }
+
+  Future<void> _pickTime() async {
+    final picked = await showTimePicker(context: context, initialTime: _time);
+    if (picked != null && mounted) {
+      setState(() => _time = picked);
     }
   }
 
@@ -72,18 +131,46 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
     if (_saving) return;
     if (!(_formKey.currentState?.validate() ?? false)) return;
 
-    final amountCents = parseBirrToCents(_amountController.text);
-    if (amountCents == null) return;
-
-    final existing = widget.existing;
-    final transaction = MoneyTransaction(
-      id: existing?.id,
-      type: _type,
-      description: _descriptionController.text.trim(),
-      amountCents: amountCents,
-      date: _date,
-      paidBy: _paidBy,
+    final g = _date.toGregorian();
+    final occurredAt = DateTime(
+      g.year,
+      g.month,
+      g.day,
+      _time.hour,
+      _time.minute,
     );
+    final existing = widget.existing;
+
+    late final MoneyTransaction transaction;
+    if (_isExpense) {
+      final quantityMilli = parseQuantityToMilli(_quantityController.text);
+      final unitPriceCents = parseUnitPriceToCents(_unitPriceController.text);
+      if (quantityMilli == null || unitPriceCents == null) return;
+      final totalCents = expenseTotalCents(quantityMilli, unitPriceCents);
+      if (totalCents <= 0) {
+        setState(() => _saveError = 'Total must be at least 0.01 birr');
+        return;
+      }
+      transaction = MoneyTransaction.expense(
+        id: existing?.id,
+        itemName: _itemNameController.text.trim(),
+        quantityMilli: quantityMilli,
+        unitPriceCents: unitPriceCents,
+        occurredAt: occurredAt,
+        paidBy: _paidBy,
+      );
+    } else {
+      final amountCents = parseBirrToCents(_amountController.text);
+      if (amountCents == null) return;
+      transaction = MoneyTransaction(
+        id: existing?.id,
+        type: TransactionType.income,
+        description: _descriptionController.text.trim(),
+        amountCents: amountCents,
+        occurredAt: occurredAt,
+        paidBy: _paidBy,
+      );
+    }
 
     setState(() {
       _saving = true;
@@ -153,10 +240,15 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final isShared = widget.controller.isShared;
+    final previewTotal = _previewTotalCents;
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(_isEditing ? 'Edit transaction' : 'Add transaction'),
+        title: Text(
+          _isEditing
+              ? 'Edit transaction'
+              : (_isExpense ? 'Add expense' : 'Add income'),
+        ),
         actions: [
           if (_isEditing)
             IconButton(
@@ -188,52 +280,19 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
                 selected: {_type},
                 onSelectionChanged: _saving
                     ? null
-                    : (selection) => setState(() => _type = selection.first),
+                    : (selection) => setState(() {
+                        _type = selection.first;
+                        _saveError = null;
+                      }),
               ),
               const SizedBox(height: 20),
-              TextFormField(
-                controller: _amountController,
-                enabled: !_saving,
-                autofocus: !_isEditing,
-                keyboardType: const TextInputType.numberWithOptions(
-                  decimal: true,
-                ),
-                inputFormatters: [
-                  FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]')),
-                ],
-                textInputAction: TextInputAction.next,
-                decoration: const InputDecoration(
-                  labelText: 'Amount',
-                  hintText: '0.00',
-                  suffixText: 'birr',
-                  border: OutlineInputBorder(),
-                ),
-                validator: (value) {
-                  final cents = parseBirrToCents(value ?? '');
-                  if (cents == null) {
-                    return 'Enter a valid amount, like 150 or 150.50';
-                  }
-                  if (cents <= 0) return 'Amount must be more than zero';
-                  return null;
-                },
-              ),
-              const SizedBox(height: 16),
-              TextFormField(
-                controller: _descriptionController,
-                enabled: !_saving,
-                textCapitalization: TextCapitalization.sentences,
-                textInputAction: TextInputAction.done,
-                decoration: const InputDecoration(
-                  labelText: 'Items / description',
-                  hintText: 'e.g. Groceries, rent, salary',
-                  border: OutlineInputBorder(),
-                ),
-                validator: (value) => (value == null || value.trim().isEmpty)
-                    ? 'Add a short description'
-                    : null,
-              ),
+              if (_isExpense)
+                ..._expenseFields(context, previewTotal)
+              else
+                ..._incomeFields(),
               const SizedBox(height: 16),
               InkWell(
+                key: const ValueKey('date-field'),
                 onTap: _saving ? null : _pickDate,
                 borderRadius: BorderRadius.circular(4),
                 child: InputDecorator(
@@ -242,7 +301,21 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
                     border: OutlineInputBorder(),
                     prefixIcon: Icon(Icons.calendar_today_outlined),
                   ),
-                  child: Text(formatDate(_date)),
+                  child: Text(formatEthiopianDateWithWeekday(_date)),
+                ),
+              ),
+              const SizedBox(height: 16),
+              InkWell(
+                key: const ValueKey('time-field'),
+                onTap: _saving ? null : _pickTime,
+                borderRadius: BorderRadius.circular(4),
+                child: InputDecorator(
+                  decoration: const InputDecoration(
+                    labelText: 'Time',
+                    border: OutlineInputBorder(),
+                    prefixIcon: Icon(Icons.schedule_outlined),
+                  ),
+                  child: Text(_time.format(context)),
                 ),
               ),
               if (isShared) ...[
@@ -293,5 +366,167 @@ class _TransactionFormScreenState extends State<TransactionFormScreen> {
         ),
       ),
     );
+  }
+
+  List<Widget> _expenseFields(BuildContext context, int? previewTotal) {
+    final theme = Theme.of(context);
+    return [
+      TextFormField(
+        key: const ValueKey('item-name-field'),
+        controller: _itemNameController,
+        enabled: !_saving,
+        autofocus: !_isEditing,
+        textCapitalization: TextCapitalization.sentences,
+        textInputAction: TextInputAction.next,
+        decoration: const InputDecoration(
+          labelText: 'Item name',
+          hintText: 'e.g. Sugar, teff, rent',
+          border: OutlineInputBorder(),
+        ),
+        validator: (value) => (value == null || value.trim().isEmpty)
+            ? 'Enter the item name'
+            : null,
+      ),
+      const SizedBox(height: 16),
+      Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: TextFormField(
+              key: const ValueKey('quantity-field'),
+              controller: _quantityController,
+              enabled: !_saving,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              inputFormatters: [
+                FilteringTextInputFormatter.allow(RegExp(r'[0-9.]')),
+              ],
+              textInputAction: TextInputAction.next,
+              onChanged: (_) => setState(() {}),
+              decoration: const InputDecoration(
+                labelText: 'Quantity',
+                hintText: '1.5',
+                border: OutlineInputBorder(),
+              ),
+              validator: (value) {
+                final quantity = parseQuantityToMilli(value ?? '');
+                if (quantity == null) return 'Enter quantity, e.g. 1.5';
+                if (quantity <= 0) return 'Quantity must be more than 0';
+                return null;
+              },
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: TextFormField(
+              key: const ValueKey('unit-price-field'),
+              controller: _unitPriceController,
+              enabled: !_saving,
+              keyboardType: const TextInputType.numberWithOptions(
+                decimal: true,
+              ),
+              inputFormatters: [
+                FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]')),
+              ],
+              textInputAction: TextInputAction.done,
+              onChanged: (_) => setState(() {}),
+              decoration: const InputDecoration(
+                labelText: 'Price of one',
+                hintText: '0.00',
+                suffixText: 'birr',
+                border: OutlineInputBorder(),
+              ),
+              validator: (value) {
+                final price = parseUnitPriceToCents(value ?? '');
+                if (price == null) return 'Enter a valid price';
+                if (price <= 0) return 'Price must be more than 0';
+                return null;
+              },
+            ),
+          ),
+        ],
+      ),
+      const SizedBox(height: 16),
+      Container(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        decoration: BoxDecoration(
+          color: theme.colorScheme.primaryContainer.withValues(alpha: 0.35),
+          borderRadius: BorderRadius.circular(8),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('Total', style: theme.textTheme.titleMedium),
+                  Text(
+                    'Quantity × price of one',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Text(
+              previewTotal == null ? '—' : formatCents(previewTotal),
+              key: const ValueKey('auto-total'),
+              style: theme.textTheme.titleMedium?.copyWith(
+                fontWeight: FontWeight.w700,
+                color: theme.colorScheme.primary,
+              ),
+            ),
+          ],
+        ),
+      ),
+    ];
+  }
+
+  List<Widget> _incomeFields() {
+    return [
+      TextFormField(
+        key: const ValueKey('description-field'),
+        controller: _descriptionController,
+        enabled: !_saving,
+        autofocus: !_isEditing,
+        textCapitalization: TextCapitalization.sentences,
+        textInputAction: TextInputAction.next,
+        decoration: const InputDecoration(
+          labelText: 'Description',
+          hintText: 'e.g. Salary, gift',
+          border: OutlineInputBorder(),
+        ),
+        validator: (value) => (value == null || value.trim().isEmpty)
+            ? 'Enter a description'
+            : null,
+      ),
+      const SizedBox(height: 16),
+      TextFormField(
+        key: const ValueKey('amount-field'),
+        controller: _amountController,
+        enabled: !_saving,
+        keyboardType: const TextInputType.numberWithOptions(decimal: true),
+        inputFormatters: [
+          FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]')),
+        ],
+        textInputAction: TextInputAction.done,
+        decoration: const InputDecoration(
+          labelText: 'Amount',
+          hintText: '0.00',
+          suffixText: 'birr',
+          border: OutlineInputBorder(),
+        ),
+        validator: (value) {
+          final cents = parseBirrToCents(value ?? '');
+          if (cents == null) {
+            return 'Enter a valid amount, like 150 or 150.50';
+          }
+          if (cents <= 0) return 'Amount must be more than zero';
+          return null;
+        },
+      ),
+    ];
   }
 }
